@@ -1,0 +1,22 @@
+[package]
+name = "todos-backend"
+version = "0.1.0"
+description = "Todos feature plugin backend for companion-tauri"
+authors = ["Companion Lab"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "todos_backend"
+crate-type = ["cdylib"]
+
+[dependencies]
+companion-plugin-sdk = "0.4"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# SQLite storage (bundled: SQLite compiled in, no system dependency).
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+strip = true

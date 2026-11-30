@@ -1,0 +1,20 @@
+{
+  "id": "todos",
+  "name": "Todos",
+  "version": "0.1.0",
+  "description": "A shared todo list backed by SQLite: a settings tab, plus todo tools the avatar can call to list, add, complete, and delete items.",
+  "abi": 3,
+  "permissions": [
+    "storage",
+    "events",
+    "tools"
+  ],
+  "frontend": {
+    "entry": "frontend.js"
+  },
+  "backend": {
+    "library": "libtodos_backend.dylib"
+  },
+  "versionCheckUrl": "https://github.com/companion-lab/companion-plugin-todos/releases/latest",
+  "updateUrl": "https://github.com/companion-lab/companion-plugin-todos/releases/latest/download/todos-{version}-{platform}.zip"
+}
