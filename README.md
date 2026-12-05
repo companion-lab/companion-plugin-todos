@@ -1,22 +1,36 @@
 # companion-plugin-todos
 
-A shared todo list for the Companion app. One SQLite store
+A kanban board of todos for the Companion app. One SQLite store
 (`todos.db` in the plugin's data dir) serves two surfaces:
 
-- **Settings tab** ("Todos", Companion group): add, complete, edit inline,
-  delete, filter open/done, clear completed.
+- **Settings tab** ("Todos", Companion group): a board with three columns —
+  **To Do**, **In Progress**, **Done**. Drag cards between columns or to
+  reorder them, click a card to edit it (title, notes, due date, priority,
+  column), use the check button on a card to finish or reopen it, and add
+  cards from each column's composer. Item notes render markdown
+  (`src/markdown.tsx` — a tiny safe renderer, React elements only).
 - **Avatar tools** (`todos__todo_list`, `todos__todo_create`,
   `todos__todo_update`, `todos__todo_delete`, `todos__todo_clear_done`):
-  the chat model reads and mutates the same list.
+  the chat model reads and mutates the same board (`status` picks the
+  column; `todo_list` tags items `[in progress]` / `[done]`).
 
 Changes from either side emit `todos-changed`, so the UI updates live while
 the avatar works.
+
+A card's column and slot are stored as `status` (`todo`, `in_progress`,
+`done`) and `position`. Databases from before the board migrate in place on
+first open: items keep the order the old list sorted by, and `done` keeps
+working as the finished/not-finished flag.
 
 ## Layout
 
 ```
 manifest.json          plugin manifest (abi 3, frontend + backend)
 src/                   React frontend (bundled to frontend.js)
+  TodoBoard.tsx        columns, cards, composer, keyboard moves
+  useCardDrag.ts       pointer-based drag & drop
+  CardEditor.tsx       the click-to-edit modal
+  board.ts             pure board logic (grouping, drop slot, local moves)
 backend/               Rust cdylib (rusqlite, WAL) — store + tool defs
 ```
 
@@ -32,7 +46,8 @@ Dev builds discover the package through the `app/plugins` symlink into
 ## Test
 
 ```sh
-cd backend && cargo test
+cd backend && cargo test                      # store + tool handlers
+../../app/node_modules/.bin/vitest run src    # board logic, via the app workspace's vitest
 ```
 
 ## Release

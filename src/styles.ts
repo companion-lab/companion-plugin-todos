@@ -1,8 +1,8 @@
 // Styles for the todos plugin, inlined: plugin bundles cannot rely on the
 // host loading a separate stylesheet (see the calendar plugin's styles.ts).
-// Only the pieces the host UI kit can't express live here — rows, badges,
-// filter chips — and they read the settings window's design tokens
-// (settings.css :root) so the section matches the rest of the app.
+// Only the pieces the host UI kit can't express live here — columns, cards,
+// composer, editor fields — and they read the settings window's design
+// tokens (settings.css :root) so the tab matches the rest of the app.
 
 let injected = false;
 
@@ -16,63 +16,523 @@ export function injectStyles(): void {
 }
 
 const TODOS_CSS = `
-.todos-toolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
-.todos-chip {
-  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  padding: 4px 11px; border-radius: 999px; cursor: pointer;
-  background: transparent; color: var(--text-secondary);
-  border: 1px solid var(--border-subtle);
-  transition: all 0.2s ease;
+/* ── Board ────────────────────────────────────────────────────────────────
+   TodoBoard gives the board a height of its own so it scrolls its columns
+   instead of the page: that is what lets the column headers and add-buttons
+   stay pinned (position: sticky) while the cards move. It is also the query
+   container for the width-dependent layouts at the bottom. */
+.todos-board {
+  container-type: inline-size;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  min-height: 200px;
+  /* Rounds off the pinned headers and footers where they meet the edges. */
+  border-radius: var(--radius-md);
 }
-.todos-chip:hover { color: var(--text-primary); border-color: rgba(168, 85, 247, 0.35); }
-.todos-chip.active {
-  background: var(--accent-subtle); color: var(--accent-soft);
-  border-color: rgba(168, 85, 247, 0.4);
+.todos-board::-webkit-scrollbar-thumb {
+  background: rgba(216, 180, 254, 0.22);
 }
-.todos-list { display: flex; flex-direction: column; gap: 6px; }
-.todos-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 12px;
-  background: var(--bg-input);
+.todos-board-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  /* Fill the board, so short columns keep their height as drop targets. */
+  min-height: 100%;
+}
+
+/* ── Columns ────────────────────────────────────────────────────────────── */
+/* The lane is an opaque surface, and the pinned header and footer share
+   it: cards sliding underneath must disappear behind them, which a
+   translucent fill (with or without backdrop-filter) does not guarantee. */
+.todos-column {
+  --todos-lane: #0c0922;
+  position: relative; /* anchors slot offsets and the card toggles */
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--todos-lane);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  transition: border-color 0.2s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
-.todos-row:hover { border-color: rgba(168, 85, 247, 0.35); }
-.todos-row.done { opacity: 0.5; }
-.todos-row.done .todos-text { text-decoration: line-through; }
-.todos-check { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; flex-shrink: 0; }
-.todos-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; cursor: default; }
-.todos-body .todos-text { flex: none; }
-.todos-editrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.todos-text { min-width: 0; font-size: 13px; line-height: 1.4; color: var(--text-primary); overflow-wrap: anywhere; }
-.todos-desc {
-  font-size: 11.5px; line-height: 1.45; color: var(--text-secondary);
-  white-space: pre-wrap; overflow-wrap: anywhere;
+.todos-column[data-status="todo"] { --todos-dot: var(--accent); }
+.todos-column[data-status="in_progress"] { --todos-dot: #60a5fa; }
+.todos-column[data-status="done"] { --todos-dot: #34d399; }
+.todos-column.is-target {
+  --todos-lane: #150f2e;
+  border-color: rgba(168, 85, 247, 0.55);
 }
-.todos-badge {
-  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
-  letter-spacing: 0.1em; text-transform: uppercase;
-  padding: 3px 9px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border-subtle);
+.todos-colhead,
+.todos-colfoot {
+  position: sticky;
+  z-index: 2;
+  background: var(--todos-lane);
+  transition: background-color 0.15s ease;
+}
+.todos-colhead {
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px 7px;
+  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
+}
+.todos-colname {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.todos-coldot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--todos-dot);
+  box-shadow: 0 0 6px var(--todos-dot);
+}
+.todos-colcount {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-secondary);
 }
-.todos-badge.due { background: var(--accent-subtle); border-color: rgba(168, 85, 247, 0.3); color: var(--accent-soft); }
-.todos-badge.overdue { background: var(--danger-subtle); border-color: rgba(251, 113, 133, 0.3); color: var(--danger); }
-.todos-badge.high { background: var(--accent-subtle); border-color: rgba(168, 85, 247, 0.3); color: var(--accent-soft); }
-.todos-badge.low { opacity: 0.6; }
-.todos-x {
-  background: transparent; border: 0; color: var(--text-muted);
-  cursor: pointer; font-size: 13px; line-height: 1; padding: 3px 5px;
-  border-radius: 6px; flex-shrink: 0; transition: all 0.15s ease;
+.todos-cards {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 48px;
 }
-.todos-x:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.06); }
-.todos-x.danger:hover { color: var(--danger); background: var(--danger-subtle); }
 .todos-empty {
-  padding: 20px 8px; text-align: center; font-size: 12px;
+  padding: 10px 6px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.4;
   color: var(--text-muted);
-  border: 1px dashed var(--border-subtle); border-radius: var(--radius-md);
 }
-.todos-error { font-size: 12px; color: var(--danger); margin: 8px 0; }
+.todos-dropgap {
+  flex: none;
+  border: 1.5px dashed rgba(168, 85, 247, 0.5);
+  border-radius: 8px;
+  background: rgba(168, 85, 247, 0.07);
+}
+.todos-colfoot {
+  bottom: 0;
+  padding: 0 6px 6px;
+  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
+}
+
+/* ── Cards ──────────────────────────────────────────────────────────────── */
+.todos-cardwrap { position: relative; flex: none; }
+.todos-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px 7px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)),
+    rgba(13, 9, 28, 0.5);
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  /* Priority reads as a stripe down the left edge. */
+  box-shadow: inset 3px 0 0 var(--todos-stripe, transparent);
+}
+.todos-card:hover { border-color: rgba(168, 85, 247, 0.45); }
+.todos-card:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.todos-cardwrap.is-high { --todos-stripe: var(--danger); }
+.todos-cardwrap.is-low { --todos-stripe: rgba(255, 255, 255, 0.24); }
+.todos-card-text {
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.todos-cardwrap.is-done .todos-card-text {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 255, 255, 0.35);
+}
+.todos-cardwrap.is-fresh .todos-card { animation: todos-land 0.5s ease-out; }
+@keyframes todos-land {
+  from {
+    border-color: var(--accent-hover);
+    box-shadow:
+      inset 3px 0 0 var(--todos-stripe, transparent),
+      0 0 0 2px rgba(168, 85, 247, 0.6);
+  }
+}
+/* The footer strip always exists: it holds the due chip, the notes mark,
+   and room for the toggle, so a card's text never runs under a button. */
+.todos-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  padding-right: 24px;
+}
+.todos-due {
+  order: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+}
+.todos-due.is-today { background: var(--accent-subtle); color: var(--accent-soft); }
+.todos-due.is-overdue { background: var(--danger-subtle); color: var(--danger); }
+.todos-notes { order: 3; display: inline-flex; color: var(--text-muted); }
+.todos-toggle {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.todos-toggle:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-subtle);
+  color: var(--accent-soft);
+}
+.todos-toggle:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.todos-cardwrap.is-done .todos-toggle {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #ffffff;
+}
+
+/* ── Column footer: add composer, clear done ────────────────────────────── */
+.todos-add {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.todos-add:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+.todos-add:focus-visible { outline: 2px solid var(--border-focus); }
+.todos-add.danger { color: var(--danger); }
+.todos-add.danger:hover { background: var(--danger-subtle); }
+.todos-composer-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+/* Outsizes the host's own input[type="text"] rules (which are !important). */
+.todos-board .todos-composer-input {
+  width: 100% !important;
+  padding: 7px 9px !important;
+  border-radius: 8px !important;
+  font-size: inherit !important;
+  line-height: 1.3 !important;
+}
+.todos-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.todos-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.todos-btn.primary {
+  background: linear-gradient(90deg, #9333ea, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.3);
+}
+.todos-btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+.todos-btn.ghost {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+.todos-btn.ghost:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+.todos-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 8px;
+}
+
+/* ── Dragging ───────────────────────────────────────────────────────────── */
+.todos-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  pointer-events: none;
+  will-change: transform;
+}
+.todos-ghost .todos-card {
+  border-color: rgba(168, 85, 247, 0.5);
+  box-shadow:
+    inset 3px 0 0 var(--todos-stripe, transparent),
+    0 14px 30px rgba(0, 0, 0, 0.55);
+  transform: rotate(1.5deg);
+}
+body.todos-dragging,
+body.todos-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── Card editor ──────────────────────────────────────────────────────────
+   The overlay, header and action bar are the host's modal classes; the
+   fields below only tighten the spacing between them. */
+.todos-editor { max-width: 460px; }
+.todos-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.todos-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.todos-labelrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.todos-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.todos-seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.todos-seg-btn:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
+.todos-seg-btn[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent-soft);
+}
+.todos-seg-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.todos-seg-mini .todos-seg-btn {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  font-size: 11px;
+}
+.todos-date-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.todos-date-row input {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-right: 6px !important;
+}
+.todos-iconbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.todos-iconbtn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-primary); }
+.todos-iconbtn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.todos-preview {
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-input);
+}
+.todos-preview-empty { color: var(--text-muted); font-size: 12px; }
+
+/* ── Shared ─────────────────────────────────────────────────────────────── */
+.todos-error {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--danger);
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(251, 113, 133, 0.28);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+}
+/* Screen-reader-only announcements (keyboard moves). */
+.todos-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Markdown-rendered notes (src/markdown.tsx): structure comes from the
+   markdown itself, so pre-wrap makes way for block layout. */
+.todos-md { font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
+.todos-md p { margin: 0; }
+.todos-md h1, .todos-md h2, .todos-md h3 {
+  margin: 2px 0 0; font-weight: 600; color: var(--text-primary); line-height: 1.3;
+}
+.todos-md h1 { font-size: 14px; }
+.todos-md h2 { font-size: 13.5px; }
+.todos-md h3 { font-size: 13px; }
+.todos-md ul, .todos-md ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.todos-md li { overflow-wrap: anywhere; }
+.todos-md li.todos-md-task-open, .todos-md li.todos-md-task-done {
+  display: flex; align-items: flex-start;
+}
+.todos-md ul.todos-md-tasks, .todos-md ol.todos-md-tasks { list-style: none; padding-left: 2px; }
+.todos-md-taskbox {
+  flex: none; width: 11px; height: 11px; margin: 3px 6px 0 0;
+  border: 1px solid var(--border-subtle); border-radius: 3px;
+  position: relative;
+}
+.todos-md-taskbox.is-done {
+  background: var(--accent-subtle); border-color: rgba(168, 85, 247, 0.4);
+}
+.todos-md-taskbox.is-done::after {
+  content: "✓"; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 8px; line-height: 1; color: var(--accent-soft);
+}
+.todos-md-task-done { color: var(--text-muted); }
+.todos-md-task-done .todos-md-task-text { text-decoration: line-through; opacity: 0.8; }
+.todos-md code {
+  font-family: var(--font-mono); font-size: 11px;
+  background: rgba(255, 255, 255, 0.06); border-radius: 4px; padding: 1px 4px;
+}
+.todos-md pre {
+  margin: 0; padding: 6px 8px; overflow-x: auto;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.todos-md pre code { background: none; padding: 0; }
+.todos-md a {
+  color: var(--accent-soft); text-decoration: underline; text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.todos-md a:hover { color: var(--accent); }
+.todos-md blockquote {
+  margin: 0; padding: 1px 0 1px 8px;
+  border-left: 2px solid rgba(168, 85, 247, 0.4);
+}
+.todos-md hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 2px 0; width: 100%; }
+.todos-md del { opacity: 0.75; }
+
+/* ── Width-dependent layouts ────────────────────────────────────────────── */
+/* Room to breathe: wider boards (the web client) get fuller cards. */
+@container (min-width: 641px) {
+  .todos-cards { padding: 8px; gap: 8px; }
+  .todos-card { padding: 10px 12px 9px; gap: 5px; }
+  .todos-card-text { font-size: 13px; -webkit-line-clamp: 4; }
+  .todos-colhead { padding: 10px 12px 8px; }
+  .todos-colname, .todos-colcount { font-size: 10px; }
+  .todos-colfoot { padding: 0 8px 8px; }
+}
+/* Too narrow for three columns (phones): the two working columns share a
+   row and Done, which is browsed rather than worked from, takes the next. */
+@container (max-width: 420px) {
+  .todos-board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .todos-column[data-status="done"] { grid-column: 1 / -1; }
+}
+@container (max-width: 300px) {
+  .todos-board-grid { grid-template-columns: minmax(0, 1fr); }
+  .todos-column[data-status="done"] { grid-column: auto; }
+}
 `;

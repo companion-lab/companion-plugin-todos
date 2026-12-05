@@ -1,7 +1,8 @@
-//! Todos feature plugin backend: a SQLite-backed todo list the avatar reads
-//! and mutates through `todos__todo_*` tools, and the settings-tab UI edits
-//! through the same store over `handle` methods. Modeled on the calendar
-//! plugin backend (tool defs + JSON-method router + change events).
+//! Todos feature plugin backend: a SQLite-backed kanban board (To Do / In
+//! Progress / Done) the avatar reads and mutates through `todos__todo_*`
+//! tools, and the settings-tab UI edits through the same store over `handle`
+//! methods. Modeled on the calendar plugin backend (tool defs + JSON-method
+//! router + change events).
 
 mod store;
 
@@ -9,12 +10,12 @@ use companion_plugin_sdk::{export_plugin, Plugin, PluginCtx, ToolDef};
 use chrono::Datelike;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use store::{Status, Store, Todo, TodoPatch};
+use store::{Status, Store, Todo, TodoPatch, TodoStatus};
 
 // ─── Tool definitions ────────────────────────────────────────────────────────
 // Schemas stay inside the subset the chat loop's sanitizeJsonSchema keeps
 // (type/description/enum/properties/required/items). Descriptions are written
-// for the model: when to call, what to pass, and the never-say-the-id rule.
+// for the model in markdown: when to call, what to pass, and the never-say-the-id rule.
 
 fn tool_defs() -> Vec<ToolDef> {
     let schema = |props: Value, required: &[&str]| {
@@ -27,7 +28,10 @@ fn tool_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "todo_list".into(),
-            description: "List the user's todos as human-readable lines with due dates, priorities, and an indented description line when the item has notes. Use whenever the user asks what's on their list, or before updating or deleting an item. When you answer, describe items in words only (e.g. 'you still need to buy milk'). Never read the internal id aloud — it exists only as the `id` argument for todo_update or todo_delete.".into(),
+            description: r#"- List the user's todos as human-readable lines, in board order: to-do items first, then items tagged [in progress], then [done] items. Lines carry due dates, priorities, and an indented description line when the item has notes.
+- Use whenever the user asks what's on their list, or before updating or deleting an item.
+- When you answer, describe items in words only (e.g. "you still need to buy milk").
+- Never read the internal id aloud — it exists only as the `id` argument for `todo_update` or `todo_delete`."#.into(),
             input_schema: schema(
                 json!({
                     "status": { "type": "string", "enum": ["open", "done", "all"], "description": "Which items to show: open (default), done, or all" },
@@ -37,26 +41,38 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "todo_create".into(),
-            description: "Add an item to the user's todo list. Use for requests like 'add buy milk to my list' or 'I need to call the dentist'. `text` is REQUIRED and is the item itself. `description` optionally holds longer notes (details, links, context) — only when the user gives them. `due` optionally accepts YYYY-MM-DD, 'today', 'tomorrow', or a weekday name (next occurrence). `priority` optionally 'low', 'normal' (default), or 'high'.".into(),
+            description: r#"- Add an item to the user's todo list.
+- Use for requests like "add buy milk to my list" or "I need to call the dentist".
+- `text` is REQUIRED and is the item itself.
+- `description` optionally holds longer notes (details, links, context) — only when the user gives them.
+- `due` optionally accepts YYYY-MM-DD, "today", "tomorrow", or a weekday name (next occurrence).
+- `priority` optionally accepts "low", "normal" (default), or "high".
+- `status` optionally picks the board column: "todo" (not started, the default), "in_progress" (already being worked on), or "done"."#.into(),
             input_schema: schema(
                 json!({
                     "text": { "type": "string", "description": "The todo item, e.g. 'buy milk'" },
                     "description": { "type": "string", "description": "Optional longer notes for the item" },
                     "due": { "type": "string", "description": "Optional due date: YYYY-MM-DD, 'today', 'tomorrow', or a weekday name" },
                     "priority": { "type": "string", "enum": ["low", "normal", "high"], "description": "Optional priority. Default normal." },
+                    "status": { "type": "string", "enum": ["todo", "in_progress", "done"], "description": "Optional board column for the new item. Default todo." },
                 }),
                 &["text"],
             ),
         },
         ToolDef {
             name: "todo_update".into(),
-            description: "Change an existing todo by id: mark it done or not done, edit the text or description, set or clear the due date, or change priority. Call todo_list first to find the id. Pass ONLY the fields to change; omitted fields keep their current value. Pass due or description as an empty string to clear it.".into(),
+            description: r#"- Change an existing todo by id: mark it done or not done, edit the text or description, set or clear the due date, change priority, or move it to another column.
+- Call `todo_list` first to find the id.
+- Pass ONLY the fields to change; omitted fields keep their current value.
+- Pass `due` or `description` as an empty string to clear it.
+- `status` moves the item to a column: "todo", "in_progress" (the user started working on it), or "done"."#.into(),
             input_schema: schema(
                 json!({
                     "id": { "type": "integer", "description": "Todo id from todo_list" },
                     "text": { "type": "string", "description": "New item text" },
                     "description": { "type": "string", "description": "New longer notes for the item, or empty string to clear them" },
                     "done": { "type": "boolean", "description": "true marks the item completed, false reopens it" },
+                    "status": { "type": "string", "enum": ["todo", "in_progress", "done"], "description": "New board column: todo, in_progress, or done" },
                     "due": { "type": "string", "description": "New due date (YYYY-MM-DD, 'today', 'tomorrow', weekday name), or empty string to clear" },
                     "priority": { "type": "string", "enum": ["low", "normal", "high"], "description": "New priority" },
                 }),
@@ -65,7 +81,8 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "todo_delete".into(),
-            description: "Delete a todo by id. Call todo_list first to find the id.".into(),
+            description: r#"- Delete a todo by id.
+- Call `todo_list` first to find the id."#.into(),
             input_schema: schema(
                 json!({
                     "id": { "type": "integer", "description": "Todo id from todo_list" },
@@ -75,7 +92,9 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "todo_clear_done".into(),
-            description: "Delete every completed todo at once. Use for requests like 'clean up my list'. Active (open) items are never touched.".into(),
+            description: r#"- Delete every completed todo at once.
+- Use for requests like "clean up my list".
+- Active (open) items are never touched."#.into(),
             input_schema: schema(json!({}), &[]),
         },
     ]
@@ -107,6 +126,14 @@ fn normalize_priority(raw: &str) -> Result<Option<String>, String> {
             "unknown priority '{other}' — use 'low', 'normal', or 'high'"
         )),
     }
+}
+
+/// Board column names are fixed, so anything else is a typo the model can
+/// correct from the error alone.
+fn normalize_status(raw: &str) -> Result<TodoStatus, String> {
+    TodoStatus::parse(raw.trim()).ok_or_else(|| {
+        format!("unknown status '{raw}' — use 'todo', 'in_progress', or 'done'")
+    })
 }
 
 /// Validate a model/user supplied description; empty clears the field.
@@ -198,15 +225,13 @@ fn list_status(payload: &Value) -> Result<Status, String> {
 }
 
 /// One todo as a model-readable line; the id is tagged tool-use-only like
-/// calendar does, so the model never speaks it aloud.
-/// One todo as a model-readable line; the id is tagged tool-use-only like
 /// calendar does, so the model never speaks it aloud. A description rides
 /// along as an indented sub-line so the id tag stays on the item line.
 fn todo_line(t: &Todo) -> String {
-    let mut line = if t.done {
-        format!("- [done] {}", t.text)
-    } else {
-        format!("- {}", t.text)
+    let mut line = match t.status {
+        TodoStatus::Done => format!("- [done] {}", t.text),
+        TodoStatus::InProgress => format!("- [in progress] {}", t.text),
+        TodoStatus::Todo => format!("- {}", t.text),
     };
     if let Some(due) = &t.due {
         line.push_str(&format!(" — due {}", due_display(due)));
@@ -246,6 +271,20 @@ impl Todos {
                 ctx.emit("todos-changed", &Value::Null);
                 Ok(json!({ "todos": self.store.list(Status::All)? }))
             }
+            "todo.move" => {
+                let id = arg_id(&payload).ok_or("id is required")?;
+                let status =
+                    normalize_status(payload.get("status").and_then(Value::as_str).unwrap_or_default())?;
+                // Without an index the item goes to the bottom of the column.
+                let index = payload
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(usize::MAX);
+                let todos = self.store.move_to(id, status, index)?;
+                ctx.emit("todos-changed", &Value::Null);
+                Ok(json!({ "todos": todos }))
+            }
             "todo.delete" => {
                 let id = arg_id(&payload).ok_or("id is required")?;
                 if !self.store.delete(id)? {
@@ -282,7 +321,11 @@ impl Todos {
         let due = normalize_due(&arg_str(payload, "due"))?;
         let priority = normalize_priority(&arg_str(payload, "priority"))?;
         let description = normalize_description(&arg_str(payload, "description"))?;
-        self.store.insert(&text, description, due, priority)
+        let status = match payload.get("status") {
+            Some(v) => normalize_status(v.as_str().unwrap_or_default())?,
+            None => TodoStatus::Todo,
+        };
+        self.store.insert(&text, description, due, priority, status)
     }
 
     fn op_update(&self, payload: &Value) -> Result<Todo, String> {
@@ -309,8 +352,11 @@ impl Todos {
         if let Some(v) = payload.get("done") {
             patch.done = Some(v.as_bool().ok_or("done must be true or false")?);
         }
+        if let Some(v) = payload.get("status") {
+            patch.status = Some(normalize_status(v.as_str().unwrap_or_default())?);
+        }
         if patch.is_empty() {
-            return Err("nothing to update — pass text, description, due, priority, or done".into());
+            return Err("nothing to update — pass text, description, due, priority, done, or status".into());
         }
         self.store.update(id, &patch)
     }
@@ -347,6 +393,11 @@ impl Todos {
             if p != "normal" {
                 msg.push_str(&format!(", {p} priority"));
             }
+        }
+        match todo.status {
+            TodoStatus::Todo => {}
+            TodoStatus::InProgress => msg.push_str(" — in progress"),
+            TodoStatus::Done => msg.push_str(" — done"),
         }
         msg.push('.');
         Ok(msg)
@@ -525,6 +576,18 @@ mod tests {
     }
 
     #[test]
+    fn normalize_status_validates_the_columns() {
+        assert_eq!(normalize_status("todo").unwrap(), TodoStatus::Todo);
+        assert_eq!(
+            normalize_status(" in_progress ").unwrap(),
+            TodoStatus::InProgress
+        );
+        assert_eq!(normalize_status("done").unwrap(), TodoStatus::Done);
+        let err = normalize_status("doing").unwrap_err();
+        assert!(err.contains("use 'todo', 'in_progress', or 'done'"), "{err}");
+    }
+
+    #[test]
     fn arg_id_accepts_numbers_and_numeric_strings() {
         assert_eq!(arg_id(&json!({ "id": 7 })), Some(7));
         assert_eq!(arg_id(&json!({ "id": " 7 " })), Some(7));
@@ -575,6 +638,61 @@ mod tests {
     }
 
     #[test]
+    fn create_and_update_move_items_between_columns() {
+        let (_dir, todos) = test_todos("lib-columns");
+        let todo = todos
+            .op_create(&json!({ "text": "write the report", "status": "in_progress" }))
+            .unwrap();
+        assert_eq!(todo.status, TodoStatus::InProgress);
+        assert!(!todo.done);
+        assert_eq!(
+            todos.tool_create(&json!({ "text": "x", "status": "in_progress" })).unwrap(),
+            "Added todo \"x\" — in progress."
+        );
+
+        // `status` and `done` are two views of the same column.
+        let finished = todos
+            .op_update(&json!({ "id": todo.id, "status": "done" }))
+            .unwrap();
+        assert_eq!(finished.status, TodoStatus::Done);
+        assert!(finished.done);
+        let reopened = todos
+            .op_update(&json!({ "id": todo.id, "done": false }))
+            .unwrap();
+        assert_eq!(reopened.status, TodoStatus::Todo);
+        assert_eq!(reopened.text, "write the report");
+
+        let err = todos
+            .op_update(&json!({ "id": todo.id, "status": "finished" }))
+            .unwrap_err();
+        assert!(err.contains("unknown status 'finished'"), "{err}");
+        let err = todos.op_update(&json!({ "id": todo.id })).unwrap_err();
+        assert!(err.contains("nothing to update"), "{err}");
+    }
+
+    #[test]
+    fn tool_list_tags_items_with_their_column() {
+        let (_dir, todos) = test_todos("lib-list-columns");
+        todos.op_create(&json!({ "text": "buy milk" })).unwrap();
+        todos
+            .op_create(&json!({ "text": "write the report", "status": "in_progress" }))
+            .unwrap();
+        let done = todos
+            .op_create(&json!({ "text": "call dentist", "status": "done" }))
+            .unwrap();
+
+        let listed = todos.tool_list(&json!({ "status": "all" })).unwrap();
+        let lines: Vec<&str> = listed.lines().collect();
+        assert_eq!(lines[0], "3 todo(s), 2 open:");
+        assert!(lines[1].starts_with("- buy milk"), "{listed}");
+        assert!(lines[2].starts_with("- [in progress] write the report"), "{listed}");
+        assert!(
+            lines[3].starts_with(&format!("- [done] call dentist [id_for_tool_use_only: {}]", done.id)),
+            "{listed}"
+        );
+    }
+
+    #[test]
     fn todo_line_indents_the_description_under_the_item() {
         let t = Todo {
             id: 3,
@@ -585,6 +703,8 @@ mod tests {
             priority: None,
             created_at: String::new(),
             updated_at: String::new(),
+            status: TodoStatus::Todo,
+            position: 0,
         };
         let line = todo_line(&t);
         // The id tag stays on the item line; the notes sit indented below.
