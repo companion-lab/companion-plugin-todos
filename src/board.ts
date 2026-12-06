@@ -28,14 +28,14 @@ export function byColumn(todos: readonly Todo[]): Columns {
 }
 
 /**
- * Slot an item takes when released at `y`: after every card whose vertical
- * midpoint lies above the pointer. `midpoints` lists the destination's
- * cards (the dragged one excluded) top to bottom.
+ * Slot a card takes when its top edge is released at `top`: after every card
+ * whose vertical midpoint sits above that edge. `midpoints` lists the
+ * destination's cards (the dragged one excluded) top to bottom.
  */
-export function dropIndex(midpoints: readonly number[], y: number): number {
+export function dropIndex(midpoints: readonly number[], top: number): number {
   let index = 0;
   for (const mid of midpoints) {
-    if (mid > y) break;
+    if (mid > top) break;
     index += 1;
   }
   return index;

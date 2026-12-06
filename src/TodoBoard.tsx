@@ -5,7 +5,6 @@
 // event keeps the board live while the avatar works.
 
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -114,9 +113,26 @@ function Toggle({ todo, onClick }: { todo: Todo; onClick: () => void }) {
 /** A press on these must not steal focus from the composer's input. */
 const keepFocus = (e: ReactMouseEvent) => e.preventDefault();
 
+/** One rendered list entry: a card, or the outline marking an aimed-at slot
+ *  in a column the card in hand does not live in. */
+type Entry = { todo: Todo; lifted: boolean } | { gap: true };
+
+type Lift = {
+  todo: Todo;
+  /** The lifted card lives in this column: its node stays in this list. */
+  owns: boolean;
+  /** The pointer aims at a slot in this column. */
+  here: boolean;
+  /** That slot, counted over the column's other cards (-1 when not here). */
+  index: number;
+  /** The lifted card's height, for the outline standing in for it. */
+  height: number;
+};
+
 function Column({
   status,
   cards,
+  lift,
   drag,
   boardEmpty,
   fresh,
@@ -127,8 +143,9 @@ function Column({
   onOpen,
 }: {
   status: TodoStatus;
-  /** This column's cards, minus the one in hand. */
+  /** This column's cards as stored — the one in hand included when it lives here. */
   cards: Todo[];
+  lift: Lift | null;
   drag: CardDrag;
   /** Nothing anywhere on the board: show the getting-started hint. */
   boardEmpty: boolean;
@@ -141,18 +158,28 @@ function Column({
 }) {
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState("");
-  const lifted = drag.dragging !== null;
-  const isTarget = drag.preview?.status === status;
-  // The slot the card in hand would take right now, or -1 when it is aimed
-  // at another column (or nowhere).
-  const slot = isTarget ? (drag.preview as DragPreview).index : -1;
-  const gap = (
-    <li
-      className="todos-dropgap"
-      style={{ height: Math.max(drag.dragging?.height ?? 0, 40) }}
-      aria-hidden="true"
-    />
-  );
+  const shown = lift?.here ?? false;
+  const others = lift?.owns ? cards.filter((t) => t.id !== lift.todo.id) : cards;
+  const entries: Entry[] = others.map((todo) => ({ todo, lifted: false }));
+  if (lift) {
+    if (lift.here) {
+      // The aimed-at slot: the lifted card's own node when it lives in this
+      // list, an outline when it does not (see useCardDrag for why the node
+      // is never moved between lists).
+      entries.splice(
+        lift.index,
+        0,
+        lift.owns ? { todo: lift.todo, lifted: true } : { gap: true },
+      );
+    } else if (lift.owns) {
+      // Out of sight but in the list: the node has to stay.
+      entries.splice(
+        cards.findIndex((t) => t.id === lift.todo.id),
+        0,
+        { todo: lift.todo, lifted: true },
+      );
+    }
+  }
   const add = (text: string) => {
     onAdd(text);
     setDraft("");
@@ -160,7 +187,7 @@ function Column({
 
   return (
     <section
-      className={`todos-column${isTarget ? " is-target" : ""}`}
+      className={`todos-column${shown ? " is-target" : ""}`}
       data-status={status}
       aria-label={COLUMN_LABEL[status]}
     >
@@ -169,22 +196,40 @@ function Column({
           <i className="todos-coldot" aria-hidden="true" />
           {COLUMN_LABEL[status]}
         </span>
-        <span className="todos-colcount">
-          {cards.length + (lifted && isTarget ? 1 : 0)}
-        </span>
+        <span className="todos-colcount">{others.length + (shown ? 1 : 0)}</span>
       </header>
 
       <ul className="todos-cards">
-        {cards.map((todo, i) => (
-          <Fragment key={todo.id}>
-            {i === slot && gap}
-            <li className={cardClass(todo, fresh === todo.id)} data-todo-id={todo.id}>
+        {entries.map((entry) => {
+          if ("gap" in entry) {
+            return (
+              <li
+                key="gap"
+                className="todos-dropgap"
+                style={{ height: Math.max(lift?.height ?? 0, 40) }}
+                aria-hidden="true"
+              />
+            );
+          }
+          const { todo, lifted } = entry;
+          // A press only ever starts with nothing in hand, and then this
+          // list is the column's stored order — hence the stored slot.
+          return (
+            <li
+              key={todo.id}
+              className={
+                cardClass(todo, !lifted && fresh === todo.id) +
+                (lifted ? ` is-lifted${shown ? "" : " is-out"}` : "")
+              }
+              data-todo-id={todo.id}
+              aria-hidden={lifted || undefined}
+            >
               <div
                 className="todos-card"
                 role="button"
-                tabIndex={0}
+                tabIndex={lifted ? -1 : 0}
                 aria-label={cardLabel(todo)}
-                {...drag.bindCard(todo, i)}
+                {...drag.bindCard(todo, lifted ? -1 : cards.indexOf(todo))}
                 onClick={() => {
                   if (!drag.wasDragged()) onOpen(todo);
                 }}
@@ -194,10 +239,9 @@ function Column({
               </div>
               <Toggle todo={todo} onClick={() => onToggle(todo)} />
             </li>
-          </Fragment>
-        ))}
-        {slot === cards.length && lifted && gap}
-        {cards.length === 0 && !lifted && (
+          );
+        })}
+        {others.length === 0 && !shown && (
           <li className="todos-empty">
             {status === "todo" && boardEmpty
               ? "Nothing yet. Add a card below, or ask your companion."
@@ -208,7 +252,7 @@ function Column({
 
       <div className="todos-colfoot">
         {status === "done" ? (
-          cards.length > 0 && (
+          others.length > 0 && (
             <button type="button" className="todos-add danger" onClick={onClearDone}>
               Clear done
             </button>
@@ -319,7 +363,11 @@ function useBoardHeight(ref: RefObject<HTMLDivElement | null>) {
     // The tab's entrance animation starts the board a few pixels low; fit
     // again once it has settled.
     const settled = setTimeout(fit, 450);
-    const observer = new ResizeObserver(fit);
+    // Fit a frame later, not inside the observer's own pass: setting the
+    // height resizes the very element observed here, and writing to layout
+    // mid-pass is what WebKit reports as a ResizeObserver loop when the tab
+    // is un-hidden.
+    const observer = new ResizeObserver(() => requestAnimationFrame(fit));
     if (board.parentElement) observer.observe(board.parentElement);
     observer.observe(document.body);
     window.addEventListener("resize", fit);
@@ -436,9 +484,19 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   // The editor reads the live card, so its column picker and its "what
   // changed" diff follow anything the avatar did meanwhile.
   const live = editing ? (todos.find((t) => t.id === editing.id) ?? null) : null;
-  const inHand = drag.dragging?.todo.id;
-  const cardsOf = (status: TodoStatus) =>
-    inHand === undefined ? columns[status] : columns[status].filter((t) => t.id !== inHand);
+  // What each column needs to know about the card in hand (see Lift).
+  const liftFor = (status: TodoStatus): Lift | null => {
+    const hand = drag.dragging;
+    if (!hand) return null;
+    const here = drag.preview?.status === status;
+    return {
+      todo: hand.todo,
+      owns: columns[status].some((t) => t.id === hand.todo.id),
+      here,
+      index: here ? (drag.preview as DragPreview).index : -1,
+      height: hand.height,
+    };
+  };
 
   return (
     <div className="todos-root">
@@ -454,7 +512,8 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
             <Column
               key={status}
               status={status}
-              cards={cardsOf(status)}
+              cards={columns[status]}
+              lift={liftFor(status)}
               drag={drag}
               boardEmpty={todos.length === 0}
               fresh={fresh}

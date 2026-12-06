@@ -63,7 +63,7 @@ describe("dropIndex", () => {
     expect(dropIndex([], 500)).toBe(0);
   });
 
-  it("counts the cards whose midpoint is above the pointer", () => {
+  it("counts the cards whose midpoint is above the card's top edge", () => {
     expect(dropIndex(midpoints, 55)).toBe(1);
     expect(dropIndex(midpoints, 104)).toBe(2);
   });

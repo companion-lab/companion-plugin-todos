@@ -4,6 +4,14 @@
 // described by `preview`), while the card in hand is a ghost that follows
 // the pointer frame by frame without re-rendering React.
 //
+// The lifted card's own node stays in its column as the placeholder marking
+// its slot there, and is merely hidden while the pointer aims elsewhere.
+// That is not only cosmetic: a touch keeps targeting the element it began
+// on, so a node removed mid-drag takes the whole touch stream with it — the
+// board's scroll blocker never hears of it, and the browser turns the
+// gesture into a scroll. (A slot in another column is marked by a plain
+// outline instead: moving the node there would unmount it all the same.)
+//
 // Touch needs a long press before a drag, so a plain swipe still scrolls the
 // board.
 
@@ -26,9 +34,9 @@ export type DragState = {
   todo: Todo;
   from: TodoStatus;
   originIndex: number;
-  /** The lifted card's size: the gap it leaves behind, the ghost's width. */
-  height: number;
+  /** The lifted card's size: the ghost's width, the outline's height. */
   width: number;
+  height: number;
   /** Where the ghost first appears, under the pointer exactly as grabbed. */
   transform: string;
 };
@@ -61,41 +69,35 @@ type Pending = {
   wander: number;
   active: boolean;
   pressTimer: ReturnType<typeof setTimeout> | null;
-  blockScroll: ((e: TouchEvent) => void) | null;
   onMove: (e: PointerEvent) => void;
   onUp: (e: PointerEvent) => void;
   onCancel: (e: PointerEvent) => void;
 };
 
-type RestingLayout = {
-  /** Viewport y of the list's first slot. */
-  base: number;
-  spacing: number;
-  cards: { top: number; mid: number; bottom: number }[];
-};
-
 /**
- * A column's cards as laid out with no placeholder in the list, in viewport
- * coordinates. Layout offsets (offsetTop/offsetHeight) rather than client
- * rects: those ignore transforms, so a card still gliding into place after a
- * change of slot cannot skew the aim.
+ * Vertical midpoints of a column's cards as laid out with no placeholder in
+ * the list, in viewport coordinates — wherever the lifted card currently
+ * sits. Layout offsets (offsetTop/offsetHeight) rather than client rects:
+ * those ignore transforms, so a card still gliding into place after a change
+ * of slot cannot skew the aim.
  */
-function restingLayout(column: HTMLElement): RestingLayout {
-  const layout: RestingLayout = { base: 0, spacing: 0, cards: [] };
+function restingMidpoints(column: HTMLElement): number[] {
   const list = column.querySelector<HTMLElement>("ul");
-  if (!list) return layout;
+  if (!list) return [];
   const style = getComputedStyle(list);
-  const top = column.getBoundingClientRect().top + list.offsetTop + (parseFloat(style.paddingTop) || 0);
-  layout.base = top;
-  layout.spacing = parseFloat(style.rowGap) || 0;
-  let y = top;
+  const spacing = parseFloat(style.rowGap) || 0;
+  let y =
+    column.getBoundingClientRect().top +
+    list.offsetTop +
+    (parseFloat(style.paddingTop) || 0);
+  const mids: number[] = [];
   for (const el of list.children) {
     if (!(el instanceof HTMLElement) || !el.hasAttribute("data-todo-id")) continue;
-    const height = el.offsetHeight;
-    layout.cards.push({ top: y, mid: y + height / 2, bottom: y + height });
-    y += height + layout.spacing;
+    if (el.classList.contains("is-lifted")) continue;
+    mids.push(y + el.offsetHeight / 2);
+    y += el.offsetHeight + spacing;
   }
-  return layout;
+  return mids;
 }
 
 export function useCardDrag({
@@ -146,44 +148,16 @@ export function useCardDrag({
       }
     }
     if (!column) return null;
-    const status = column.dataset.status as TodoStatus;
-    // Where the card in hand lies, ignoring the ghost's tilt.
-    const center = y - p.offY + p.height / 2;
-    if (status !== p.from) {
-      // Another column: plain "how many cards are above my centre".
-      const mids = restingLayout(column).cards.map((c) => c.mid);
-      return { status, index: dropIndex(mids, center) };
-    }
-    // The card's own column: judge it against the layout as it was before
-    // the card was lifted. The placeholder pushes the cards below it down,
-    // so measuring the live list would make a card set back down where it
-    // came from hop a slot — and a tall card among short ones flicker.
-    const layout = restingLayout(column);
-    const above = layout.cards.slice(0, p.originIndex);
-    const below = layout.cards.slice(p.originIndex);
-    const origin =
-      p.originIndex === 0
-        ? layout.base
-        : layout.cards[p.originIndex - 1].bottom + layout.spacing;
-    const originMid = origin + p.height / 2;
-    let index = p.originIndex;
-    // Down: past the halfway points between neighbours, starting with the
-    // card's own.
-    for (let i = 0; i < below.length; i++) {
-      const bound = i === 0 ? (originMid + below[i].mid) / 2 : (below[i - 1].mid + below[i].mid) / 2;
-      if (center <= bound) break;
-      index = p.originIndex + 1 + i;
-    }
-    // Up, the same way.
-    for (let i = above.length - 1; i >= 0; i--) {
-      const bound =
-        i === above.length - 1
-          ? (above[i].mid + originMid) / 2
-          : (above[i].mid + above[i + 1].mid) / 2;
-      if (center >= bound) break;
-      index = i;
-    }
-    return { status, index };
+    // The card lands after every card whose midpoint sits above its top
+    // edge: it goes where it is drawn, snapped to half a card. Judging the
+    // top edge (not the pointer) makes this independent of where the card
+    // was grabbed, and reading the resting layout keeps the placeholder
+    // from feeding back into the aim — so a card set back down where it
+    // came from stays put.
+    return {
+      status: column.dataset.status as TodoStatus,
+      index: dropIndex(restingMidpoints(column), y - p.offY),
+    };
   }
 
   /** Scroll the board when the pointer rides its top or bottom edge. */
@@ -227,21 +201,13 @@ export function useCardDrag({
     if (!p || p.active) return;
     p.active = true;
     dragged.current = true;
-    if (p.touch) {
-      // The long press matured: keep the scroller from taking over now.
-      p.blockScroll = (e) => e.preventDefault();
-      window.addEventListener("touchmove", p.blockScroll, {
-        passive: false,
-        capture: true,
-      });
-    }
     document.body.classList.add("todos-dragging");
     setDragging({
       todo: p.todo,
       from: p.from,
       originIndex: p.originIndex,
-      height: p.height,
       width: p.width,
+      height: p.height,
       transform: `translate3d(${p.x - p.offX}px, ${p.y - p.offY}px, 0)`,
     });
     setPreview({ status: p.from, index: p.originIndex });
@@ -258,7 +224,6 @@ export function useCardDrag({
     window.removeEventListener("pointermove", p.onMove);
     window.removeEventListener("pointerup", p.onUp);
     window.removeEventListener("pointercancel", p.onCancel);
-    if (p.blockScroll) window.removeEventListener("touchmove", p.blockScroll, true);
     document.body.classList.remove("todos-dragging");
     previewRef.current = null;
     setDragging(null);
@@ -290,9 +255,9 @@ export function useCardDrag({
     end();
     if (!p.active) return; // a plain press: the card's click handler takes it
     if (wobbled) {
-      // A press that only wobbled is a click, not a move — but the card was
-      // lifted out of the list, so its click handler never runs. Open it here.
-      dragged.current = false;
+      // A press that only wobbled is a click, not a move. Open the card
+      // here: the click that follows is swallowed as a drag's (and on touch
+      // there may be none at all).
       latest.current.onTap(p.todo);
       return;
     }
@@ -306,6 +271,23 @@ export function useCardDrag({
   // Unmounting mid-drag (the plugin was disabled) must not leave the
   // listeners or the grabbing cursor behind.
   useEffect(() => end, []);
+
+  // A finger that has picked up a card must not hand the gesture back to the
+  // scroller. Browsers only consult touch listeners that already existed
+  // when the touch began — one added at drag start is never asked — so this
+  // sits on the board from the start and blocks nothing until a card is in
+  // hand. Element-level on purpose: touches elsewhere in the page scroll
+  // without waiting for it.
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board) return;
+    const hold = (e: TouchEvent) => {
+      const p = pending.current;
+      if (p?.active && p.touch) e.preventDefault();
+    };
+    board.addEventListener("touchmove", hold, { passive: false });
+    return () => board.removeEventListener("touchmove", hold);
+  }, [boardRef]);
 
   return {
     dragging,
@@ -338,7 +320,6 @@ export function useCardDrag({
           wander: 0,
           active: false,
           pressTimer: null,
-          blockScroll: null,
           onMove,
           onUp,
           onCancel,

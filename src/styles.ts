@@ -134,6 +134,19 @@ const TODOS_CSS = `
   border-radius: 8px;
   background: rgba(168, 85, 247, 0.07);
 }
+/* The card in hand, standing in for itself at its aimed-at slot. Its node
+   stays in the list while a drag lasts (see useCardDrag), so only what it
+   shows changes: everything but the outline goes away. */
+.todos-cardwrap.is-lifted .todos-card > *,
+.todos-cardwrap.is-lifted .todos-toggle { visibility: hidden; }
+.todos-cardwrap.is-lifted .todos-card {
+  border: 1.5px dashed rgba(168, 85, 247, 0.5);
+  background: rgba(168, 85, 247, 0.07);
+  box-shadow: none;
+  cursor: grabbing;
+}
+/* Aimed at another column, or off the board: out of sight, still in the DOM. */
+.todos-cardwrap.is-out { display: none; }
 .todos-colfoot {
   bottom: 0;
   padding: 0 6px 6px;
@@ -342,8 +355,16 @@ body.todos-dragging * {
 
 /* ── Card editor ──────────────────────────────────────────────────────────
    The overlay, header and action bar are the host's modal classes; the
-   fields below only tighten the spacing between them. */
-.todos-editor { max-width: 460px; }
+   fields below only tighten the spacing between them. The card itself gets
+   an opaque fill: the host's is 92% translucent and relies on
+   backdrop-filter, which not every engine composites the same way — a form
+   full of fields has to stay legible regardless. */
+.modal-card.todos-editor {
+  max-width: 460px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.06), transparent 42%),
+    #100b20;
+}
 .todos-field {
   display: flex;
   flex-direction: column;

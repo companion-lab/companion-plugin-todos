@@ -41,7 +41,11 @@ node app/scripts/build-plugin.mjs plugin-repos/companion-plugin-todos --backend 
 ```
 
 Dev builds discover the package through the `app/plugins` symlink into
-`plugins/`, so the Todos tab appears after restarting the app.
+`plugins/`, so the Todos tab appears after restarting the app. One exception:
+a copy imported from a zip into the app's data folder
+(`~/Library/Application Support/dev.fl.companion/plugins/todos` for a dev
+build) outranks `plugins/`, so once a zip has been imported, rebuilds there
+are ignored until that copy is deleted or the new zip is imported as well.
 
 ## Test
 
