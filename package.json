@@ -1,6 +1,6 @@
 {
   "name": "companion-plugin-todos",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "todos feature plugin for the Companion app.",
   "author": "Companion Lab",

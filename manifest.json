@@ -1,7 +1,7 @@
 {
   "id": "todos",
   "name": "Todos",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A kanban board of todos backed by SQLite: a settings tab with To Do / In Progress / Done columns, plus todo tools the avatar can call to list, add, move, complete, and delete cards.",
   "abi": 3,
   "permissions": [

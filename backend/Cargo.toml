@@ -1,6 +1,6 @@
 [package]
 name = "todos-backend"
-version = "0.1.0"
+version = "0.1.1"
 description = "Todos feature plugin backend for companion-tauri"
 authors = ["Companion Lab"]
 license = "MIT"
