@@ -3,8 +3,24 @@
 // so the two must land a card in the very same slot.
 
 import { describe, expect, it } from "vitest";
-import { byColumn, dropIndex, dueBadge, moveInList } from "./board";
-import type { Todo } from "./backend";
+import { byColumn, columnLabel, dropIndex, dueBadge, moveInList } from "./board";
+import type { Column, Todo } from "./backend";
+
+/** The classic board, plus a user-defined column for the dynamic cases. */
+const COLUMNS: Column[] = [
+  { key: "todo", label: "To Do", position: 0, is_done: false },
+  { key: "in_progress", label: "In Progress", position: 1, is_done: false },
+  { key: "done", label: "Done", position: 2, is_done: true },
+];
+const REVIEW: Column = {
+  key: "on_review",
+  label: "On Review",
+  position: 3,
+  is_done: false,
+};
+
+const isDone = (status: Todo["status"], columns: Column[] = COLUMNS) =>
+  columns.find((c) => c.key === status)?.is_done ?? false;
 
 const card = (
   id: number,
@@ -15,7 +31,7 @@ const card = (
   id,
   text: `card ${id}`,
   description: null,
-  done: status === "done",
+  done: isDone(status),
   due: null,
   priority: null,
   created_at: "",
@@ -26,10 +42,10 @@ const card = (
 });
 
 /** Texts of each column, top to bottom. */
-const layout = (todos: Todo[]) => {
-  const columns = byColumn(todos);
+const layout = (todos: Todo[], columns: Column[] = COLUMNS) => {
+  const grouped = byColumn(todos, columns);
   return Object.fromEntries(
-    Object.entries(columns).map(([status, cards]) => [
+    Object.entries(grouped).map(([status, cards]) => [
       status,
       cards.map((t) => t.text),
     ]),
@@ -43,14 +59,14 @@ describe("byColumn", () => {
       card(3, "done", 0),
       card(1, "todo", 0),
       card(4, "in_progress", 0),
-    ]);
+    ], COLUMNS);
     expect(columns.todo.map((t) => t.id)).toEqual([1, 2]);
     expect(columns.in_progress.map((t) => t.id)).toEqual([4]);
     expect(columns.done.map((t) => t.id)).toEqual([3]);
   });
 
   it("breaks slot ties by id, as the store does", () => {
-    const columns = byColumn([card(9, "todo", 0), card(4, "todo", 0)]);
+    const columns = byColumn([card(9, "todo", 0), card(4, "todo", 0)], COLUMNS);
     expect(columns.todo.map((t) => t.id)).toEqual([4, 9]);
   });
 });
@@ -83,18 +99,18 @@ describe("moveInList", () => {
   ];
 
   it("reorders within a column, counting slots without the moved card", () => {
-    expect(layout(moveInList(board(), 1, "todo", 3))).toEqual({
+    expect(layout(moveInList(board(), 1, "todo", 3, COLUMNS))).toEqual({
       todo: ["card 2", "card 3", "card 4", "card 1"],
       in_progress: [],
       done: [],
     });
-    expect(layout(moveInList(board(), 4, "todo", 0)).todo).toEqual([
+    expect(layout(moveInList(board(), 4, "todo", 0, COLUMNS)).todo).toEqual([
       "card 4",
       "card 1",
       "card 2",
       "card 3",
     ]);
-    expect(layout(moveInList(board(), 1, "todo", 1)).todo).toEqual([
+    expect(layout(moveInList(board(), 1, "todo", 1, COLUMNS)).todo).toEqual([
       "card 2",
       "card 1",
       "card 3",
@@ -103,13 +119,13 @@ describe("moveInList", () => {
   });
 
   it("clamps an out-of-range slot instead of dropping the card", () => {
-    expect(layout(moveInList(board(), 1, "todo", 99)).todo).toEqual([
+    expect(layout(moveInList(board(), 1, "todo", 99, COLUMNS)).todo).toEqual([
       "card 2",
       "card 3",
       "card 4",
       "card 1",
     ]);
-    expect(layout(moveInList(board(), 4, "todo", -5)).todo).toEqual([
+    expect(layout(moveInList(board(), 4, "todo", -5, COLUMNS)).todo).toEqual([
       "card 4",
       "card 1",
       "card 2",
@@ -125,34 +141,59 @@ describe("moveInList", () => {
       card(7, "in_progress", 0),
       card(8, "in_progress", 1),
     ];
-    const moved = moveInList(todos, 1, "in_progress", 1);
+    const moved = moveInList(todos, 1, "in_progress", 1, COLUMNS);
     expect(layout(moved)).toEqual({
       todo: ["card 2", "card 3"],
       in_progress: ["card 7", "card 1", "card 8"],
       done: [],
     });
     const slots = (status: Todo["status"]) =>
-      byColumn(moved)[status].map((t) => t.position);
+      byColumn(moved, COLUMNS)[status].map((t) => t.position);
     expect(slots("todo")).toEqual([0, 1]);
     expect(slots("in_progress")).toEqual([0, 1, 2]);
   });
 
   it("keeps done in step with the column", () => {
-    expect(moveInList(board(), 2, "done", 0).find((t) => t.id === 2)?.done).toBe(true);
+    expect(moveInList(board(), 2, "done", 0, COLUMNS).find((t) => t.id === 2)?.done).toBe(true);
     const done = [card(5, "done", 0, { done: true })];
-    expect(moveInList(done, 5, "todo", 0).find((t) => t.id === 5)?.done).toBe(false);
+    expect(moveInList(done, 5, "todo", 0, COLUMNS).find((t) => t.id === 5)?.done).toBe(false);
   });
 
   it("leaves the list untouched for an id it does not hold", () => {
     const todos = board();
-    expect(moveInList(todos, 4242, "done", 0)).toEqual(todos);
+    expect(moveInList(todos, 4242, "done", 0, COLUMNS)).toEqual(todos);
   });
 
   it("does not mutate the input", () => {
     const todos = board();
     const snapshot = structuredClone(todos);
-    moveInList(todos, 1, "done", 0);
+    moveInList(todos, 1, "done", 0, COLUMNS);
     expect(todos).toEqual(snapshot);
+  });
+});
+
+describe("custom columns", () => {
+  const columns = [...COLUMNS, REVIEW];
+
+  it("groups cards into a user-defined column", () => {
+    const grouped = byColumn(
+      [card(1, "on_review", 0), card(2, "todo", 0)],
+      columns,
+    );
+    expect(grouped.on_review.map((t) => t.id)).toEqual([1]);
+    expect(grouped.todo.map((t) => t.id)).toEqual([2]);
+  });
+
+  it("moves cards into it without marking them done", () => {
+    const moved = moveInList([card(1, "todo", 0)], 1, "on_review", 0, columns);
+    const placed = moved.find((t) => t.id === 1)!;
+    expect(placed.status).toBe("on_review");
+    expect(placed.done).toBe(false);
+  });
+
+  it("reads labels from the column list", () => {
+    expect(columnLabel(columns, "on_review")).toBe("On Review");
+    expect(columnLabel(columns, "gone")).toBe("gone");
   });
 });
 

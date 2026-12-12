@@ -86,10 +86,12 @@ function restingMidpoints(column: HTMLElement): number[] {
   if (!list) return [];
   const style = getComputedStyle(list);
   const spacing = parseFloat(style.rowGap) || 0;
+  // The list is its own scroll container: start from the top of its visible
+  // content, so cards scrolled out of view do not shift the midpoints.
   let y =
-    column.getBoundingClientRect().top +
-    list.offsetTop +
-    (parseFloat(style.paddingTop) || 0);
+    list.getBoundingClientRect().top +
+    (parseFloat(style.paddingTop) || 0) -
+    list.scrollTop;
   const mids: number[] = [];
   for (const el of list.children) {
     if (!(el instanceof HTMLElement) || !el.hasAttribute("data-todo-id")) continue;
@@ -160,19 +162,38 @@ export function useCardDrag({
     };
   }
 
-  /** Scroll the board when the pointer rides its top or bottom edge. */
+  /** Scroll the board sideways when the pointer rides its left or right
+   *  edge, and the column under the pointer when it rides that list's top
+   *  or bottom. */
   function autoScroll(x: number, y: number) {
     const board = boardRef.current;
     if (!board) return;
     const view = board.getBoundingClientRect();
-    if (x < view.left || x > view.right) return;
-    let speed = 0;
-    if (y < view.top + AUTOSCROLL_ZONE) {
-      speed = -(view.top + AUTOSCROLL_ZONE - y) / AUTOSCROLL_ZONE;
-    } else if (y > view.bottom - AUTOSCROLL_ZONE) {
-      speed = (y - (view.bottom - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE;
+    if (y >= view.top && y <= view.bottom) {
+      let speed = 0;
+      if (x < view.left + AUTOSCROLL_ZONE) {
+        speed = -(view.left + AUTOSCROLL_ZONE - x) / AUTOSCROLL_ZONE;
+      } else if (x > view.right - AUTOSCROLL_ZONE) {
+        speed = (x - (view.right - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE;
+      }
+      if (speed) {
+        board.scrollLeft += Math.max(-1, Math.min(1, speed)) * AUTOSCROLL_MAX;
+      }
     }
-    if (speed) board.scrollTop += Math.max(-1, Math.min(1, speed)) * AUTOSCROLL_MAX;
+    // Each column's card list scrolls on its own; follow the pointer there.
+    const list = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("[data-status]")
+      ?.querySelector<HTMLElement>("ul");
+    if (!list) return;
+    const box = list.getBoundingClientRect();
+    let dy = 0;
+    if (y < box.top + AUTOSCROLL_ZONE) {
+      dy = -(box.top + AUTOSCROLL_ZONE - y) / AUTOSCROLL_ZONE;
+    } else if (y > box.bottom - AUTOSCROLL_ZONE) {
+      dy = (y - (box.bottom - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE;
+    }
+    if (dy) list.scrollTop += Math.max(-1, Math.min(1, dy)) * AUTOSCROLL_MAX;
   }
 
   function tick() {

@@ -2,29 +2,32 @@
 // which column a card sits in, where a drop lands, how a move reshuffles
 // the list before the store confirms it, and what a due date reads as.
 
-import type { Todo, TodoStatus } from "./backend";
-
-/** The board's columns, left to right. */
-export const STATUSES: readonly TodoStatus[] = ["todo", "in_progress", "done"];
-
-export const COLUMN_LABEL: Record<TodoStatus, string> = {
-  todo: "To Do",
-  in_progress: "In Progress",
-  done: "Done",
-};
+import type { Column, Todo, TodoStatus } from "./backend";
 
 export type Columns = Record<TodoStatus, Todo[]>;
 
+/** The board's display name for a column key. */
+export function columnLabel(
+  columns: readonly Column[],
+  key: TodoStatus,
+): string {
+  return columns.find((c) => c.key === key)?.label ?? key;
+}
+
 /** Cards per column, each top to bottom. */
-export function byColumn(todos: readonly Todo[]): Columns {
-  const columns: Columns = { todo: [], in_progress: [], done: [] };
+export function byColumn(
+  todos: readonly Todo[],
+  columns: readonly Column[],
+): Columns {
+  const grouped: Columns = {};
+  for (const column of columns) grouped[column.key] = [];
   // The store already sorts this way; re-sorting keeps the board right
   // while an optimistic move is still waiting on its reply.
   const ordered = [...todos].sort(
     (a, b) => a.position - b.position || a.id - b.id,
   );
-  for (const todo of ordered) columns[todo.status]?.push(todo);
-  return columns;
+  for (const todo of ordered) grouped[todo.status]?.push(todo);
+  return grouped;
 }
 
 /**
@@ -51,19 +54,26 @@ export function moveInList(
   id: number,
   status: TodoStatus,
   index: number,
+  columns: readonly Column[],
 ): Todo[] {
   const moved = todos.find((t) => t.id === id);
   if (!moved) return [...todos];
 
-  const columns = byColumn(todos);
-  const from = columns[moved.status].filter((t) => t.id !== id);
-  const target = columns[status].filter((t) => t.id !== id);
+  const grouped = byColumn(todos, columns);
+  const from = (grouped[moved.status] ?? []).filter((t) => t.id !== id);
+  const target = (grouped[status] ?? []).filter((t) => t.id !== id);
   const at = Math.max(0, Math.min(index, target.length));
-  target.splice(at, 0, { ...moved, status, done: status === "done" });
+  const done = columns.find((c) => c.key === status)?.is_done ?? false;
+  target.splice(at, 0, { ...moved, status, done });
 
   const out: Todo[] = [];
-  for (const s of STATUSES) {
-    const list = s === status ? target : s === moved.status ? from : columns[s];
+  for (const column of columns) {
+    const list =
+      column.key === status
+        ? target
+        : column.key === moved.status
+          ? from
+          : grouped[column.key] ?? [];
     list.forEach((t, slot) => out.push({ ...t, position: slot }));
   }
   return out;

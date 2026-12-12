@@ -11,10 +11,10 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { PluginContext } from "@companion-lab/plugin";
-import type { Todo, TodoPriority, TodoStatus } from "./backend";
-import { COLUMN_LABEL, STATUSES } from "./board";
+import type { Column, Todo, TodoPriority, TodoStatus } from "./backend";
 import { Markdown } from "./markdown";
 import { createPortal } from "./portal";
+import { Segmented } from "./Segmented";
 
 /** The changed fields of an edited card (always anchored by `id`). */
 export type TodoChanges = {
@@ -29,6 +29,8 @@ export type TodoChanges = {
 type Props = {
   ui: PluginContext["ui"];
   todo: Todo;
+  /** The board's columns, left to right. */
+  columns: Column[];
   /** A dialog is stacked on top: hold off on Escape and backdrop close. */
   blocked: boolean;
   onChange: (changes: TodoChanges) => void;
@@ -36,42 +38,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** Pill group of mutually exclusive choices; each option is a plain button. */
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  mini = false,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (next: T) => void;
-  mini?: boolean;
-}) {
-  return (
-    <div
-      className={`todos-seg${mini ? " todos-seg-mini" : ""}`}
-      role="group"
-      aria-label={label}
-    >
-      {options.map(([option, text]) => (
-        <button
-          key={option}
-          type="button"
-          className="todos-seg-btn"
-          aria-pressed={option === value}
-          onClick={() => onChange(option)}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function CardEditor({ ui, todo, blocked, onChange, onDelete, onClose }: Props) {
+export function CardEditor({ ui, todo, columns, blocked, onChange, onDelete, onClose }: Props) {
   const { Button, TextInput, TextArea } = ui;
   const [text, setText] = useState(todo.text);
   const [description, setDescription] = useState(todo.description ?? "");
@@ -198,7 +165,7 @@ export function CardEditor({ ui, todo, blocked, onChange, onDelete, onClose }: P
             <Segmented
               label="Column"
               value={status}
-              options={STATUSES.map((s) => [s, COLUMN_LABEL[s]] as [TodoStatus, string])}
+              options={columns.map((c) => [c.key, c.label] as [TodoStatus, string])}
               onChange={setStatus}
             />
           </div>

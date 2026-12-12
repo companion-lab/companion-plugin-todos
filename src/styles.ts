@@ -23,8 +23,10 @@ const TODOS_CSS = `
    container for the width-dependent layouts at the bottom. */
 .todos-board {
   container-type: inline-size;
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* One row of columns: the board scrolls sideways, each column's card
+     list scrolls down on its own (and pages as it does). */
+  overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   min-height: 200px;
@@ -36,10 +38,14 @@ const TODOS_CSS = `
 }
 .todos-board-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Columns are user-defined: they share the width while they fit and spill
+     into a horizontal scroll past that, never wrapping under each other. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
   gap: 8px;
   /* Fill the board, so short columns keep their height as drop targets. */
   min-height: 100%;
+  height: 100%;
 }
 
 /* ── Columns ────────────────────────────────────────────────────────────── */
@@ -52,14 +58,15 @@ const TODOS_CSS = `
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* Full board height: the card list inside is the scroller. */
+  height: 100%;
+  min-height: 0;
   background: var(--todos-lane);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
-.todos-column[data-status="todo"] { --todos-dot: var(--accent); }
-.todos-column[data-status="in_progress"] { --todos-dot: #60a5fa; }
-.todos-column[data-status="done"] { --todos-dot: #34d399; }
+/* --todos-dot is set per column inline (TodoBoard's dotColor). */
 .todos-column.is-target {
   --todos-lane: #150f2e;
   border-color: rgba(168, 85, 247, 0.55);
@@ -112,6 +119,46 @@ const TODOS_CSS = `
   background: rgba(255, 255, 255, 0.06);
   color: var(--text-secondary);
 }
+.todos-colmenu {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.todos-colmenu:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
+.todos-colmenu:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* The trailing tile that adds a column. */
+.todos-addcol {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.todos-addcol:hover {
+  border-color: rgba(168, 85, 247, 0.55);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+}
+.todos-addcol:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .todos-cards {
   list-style: none;
   margin: 0;
@@ -119,7 +166,24 @@ const TODOS_CSS = `
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-height: 48px;
+  /* The per-column scroller: paging hangs off its bottom edge. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.todos-cards::-webkit-scrollbar { width: 6px; }
+.todos-cards::-webkit-scrollbar-thumb {
+  background: rgba(216, 180, 254, 0.22);
+  border-radius: 999px;
+}
+.todos-loading {
+  flex: none;
+  min-height: 18px;
+  padding: 4px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 .todos-empty {
   padding: 10px 6px;
@@ -285,50 +349,6 @@ const TODOS_CSS = `
 .todos-add:focus-visible { outline: 2px solid var(--border-focus); }
 .todos-add.danger { color: var(--danger); }
 .todos-add.danger:hover { background: var(--danger-subtle); }
-.todos-composer-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-}
-/* Outsizes the host's own input[type="text"] rules (which are !important). */
-.todos-board .todos-composer-input {
-  width: 100% !important;
-  padding: 7px 9px !important;
-  border-radius: 8px !important;
-  font-size: inherit !important;
-  line-height: 1.3 !important;
-}
-.todos-btn {
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 5px 12px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.todos-btn:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
-}
-.todos-btn.primary {
-  background: linear-gradient(90deg, #9333ea, #2563eb);
-  color: #ffffff;
-  box-shadow: 0 0 14px rgba(168, 85, 247, 0.3);
-}
-.todos-btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
-.todos-btn.ghost {
-  background: transparent;
-  border-color: var(--border-subtle);
-  color: var(--text-secondary);
-}
-.todos-btn.ghost:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary); }
-.todos-btn-icon {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 8px;
-}
 
 /* ── Dragging ───────────────────────────────────────────────────────────── */
 .todos-ghost {
@@ -387,6 +407,7 @@ body.todos-dragging * {
 }
 .todos-seg {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border-subtle);
@@ -422,6 +443,11 @@ body.todos-dragging * {
   padding: 2px 9px;
   font-size: 11px;
 }
+.todos-colpos {
+  display: flex;
+  gap: 6px;
+}
+.todos-colpos > * { flex: 1 1 0; }
 .todos-date-row {
   display: flex;
   align-items: center;
@@ -546,14 +572,6 @@ body.todos-dragging * {
   .todos-colname, .todos-colcount { font-size: 10px; }
   .todos-colfoot { padding: 0 8px 8px; }
 }
-/* Too narrow for three columns (phones): the two working columns share a
-   row and Done, which is browsed rather than worked from, takes the next. */
-@container (max-width: 420px) {
-  .todos-board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .todos-column[data-status="done"] { grid-column: 1 / -1; }
-}
-@container (max-width: 300px) {
-  .todos-board-grid { grid-template-columns: minmax(0, 1fr); }
-  .todos-column[data-status="done"] { grid-column: auto; }
-}
+/* Narrow containers simply get fewer columns per row: auto-fill already
+   drops from many to two to one as the room shrinks. */
 `;

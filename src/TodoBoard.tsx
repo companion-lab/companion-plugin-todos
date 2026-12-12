@@ -10,14 +10,22 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
 import type { PluginContext } from "@companion-lab/plugin";
-import { useTodos, type Todo, type TodoStatus } from "./backend";
-import { COLUMN_LABEL, STATUSES, byColumn, dueBadge } from "./board";
+import {
+  useTodos,
+  type Column as BoardColumn,
+  type LoadedPage,
+  type Todo,
+  type TodoStatus,
+} from "./backend";
+import { columnLabel, dueBadge } from "./board";
+import { CardComposer } from "./CardComposer";
 import { CardEditor } from "./CardEditor";
+import { ColumnEditor } from "./ColumnEditor";
 import { createPortal } from "./portal";
 import { injectStyles } from "./styles";
 import { useCardDrag, type CardDrag, type DragPreview } from "./useCardDrag";
@@ -26,6 +34,19 @@ injectStyles();
 
 /** Smallest board worth scrolling on its own; below it the page scrolls. */
 const MIN_BOARD_HEIGHT = 240;
+
+/** Dot colours for user-defined columns, cycled by position. */
+const DOT_COLORS = ["#fbbf24", "#f472b6", "#22d3ee", "#a3e635", "#fb923c", "#c084fc"];
+/** The classic columns keep the colours they always had. */
+const KNOWN_DOTS: Record<string, string> = {
+  todo: "var(--accent)",
+  in_progress: "#60a5fa",
+  done: "#34d399",
+};
+
+function dotColor(column: BoardColumn, index: number): string {
+  return KNOWN_DOTS[column.key] ?? DOT_COLORS[index % DOT_COLORS.length];
+}
 
 function CheckIcon() {
   return (
@@ -62,7 +83,7 @@ function NotesIcon() {
 
 function cardClass(todo: Todo, fresh: boolean): string {
   let cls = "todos-cardwrap";
-  if (todo.status === "done") cls += " is-done";
+  if (todo.done) cls += " is-done";
   if (todo.priority === "high") cls += " is-high";
   else if (todo.priority === "low") cls += " is-low";
   if (fresh) cls += " is-fresh";
@@ -96,22 +117,19 @@ function CardBody({ todo }: { todo: Todo }) {
 
 /** The one-click toggle every card carries: finish it, or reopen it. */
 function Toggle({ todo, onClick }: { todo: Todo; onClick: () => void }) {
-  const done = todo.status === "done";
+  const done = todo.done;
   return (
     <button
       type="button"
       className="todos-toggle"
       aria-label={done ? `Reopen ${todo.text}` : `Complete ${todo.text}`}
-      title={done ? "Back to To Do" : "Mark done"}
+      title={done ? "Reopen" : "Mark done"}
       onClick={onClick}
     >
       <CheckIcon />
     </button>
   );
 }
-
-/** A press on these must not steal focus from the composer's input. */
-const keepFocus = (e: ReactMouseEvent) => e.preventDefault();
 
 /** One rendered list entry: a card, or the outline marking an aimed-at slot
  *  in a column the card in hand does not live in. */
@@ -130,19 +148,28 @@ type Lift = {
 };
 
 function Column({
-  status,
+  column,
+  index,
+  isFirst,
   cards,
   lift,
   drag,
   boardEmpty,
   fresh,
-  onAdd,
+  onCompose,
   onToggle,
   onClearDone,
   onCardKey,
   onOpen,
+  onEditColumn,
+  page,
+  onLoadMore,
 }: {
-  status: TodoStatus;
+  column: BoardColumn;
+  /** Position on the board, for the dot colour. */
+  index: number;
+  /** Leftmost column: it owns the getting-started hint. */
+  isFirst: boolean;
   /** This column's cards as stored — the one in hand included when it lives here. */
   cards: Todo[];
   lift: Lift | null;
@@ -150,15 +177,42 @@ function Column({
   /** Nothing anywhere on the board: show the getting-started hint. */
   boardEmpty: boolean;
   fresh: number | null;
-  onAdd: (text: string) => void;
+  /** Open the new-card modal, prefilled with this column. */
+  onCompose: () => void;
   onToggle: (todo: Todo) => void;
   onClearDone: () => void;
   onCardKey: (e: KeyboardEvent<HTMLElement>, todo: Todo) => void;
   onOpen: (todo: Todo) => void;
+  onEditColumn: (column: BoardColumn) => void;
+  /** This column's loaded page; undefined until the first board reply. */
+  page: LoadedPage | undefined;
+  /** Fetch the next page when the list nears its end. */
+  onLoadMore: () => void;
 }) {
-  const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const status = column.key;
   const shown = lift?.here ?? false;
+  const hasMore = page?.hasMore ?? false;
+  const loading = page?.loading ?? false;
+
+  // The list is its own scroll container, so the sentinel at its end loads
+  // the next page exactly when the user scrolls that column down.
+  const listRef = useRef<HTMLUListElement>(null);
+  const sentinelRef = useRef<HTMLLIElement>(null);
+  const loadMoreRef = useRef(onLoadMore);
+  loadMoreRef.current = onLoadMore;
+  useEffect(() => {
+    const root = listRef.current;
+    const target = sentinelRef.current;
+    if (!root || !target || !hasMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMoreRef.current();
+      },
+      { root, rootMargin: "120px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, cards.length]);
   const others = lift?.owns ? cards.filter((t) => t.id !== lift.todo.id) : cards;
   const entries: Entry[] = others.map((todo) => ({ todo, lifted: false }));
   if (lift) {
@@ -180,26 +234,36 @@ function Column({
       );
     }
   }
-  const add = (text: string) => {
-    onAdd(text);
-    setDraft("");
-  };
-
   return (
     <section
       className={`todos-column${shown ? " is-target" : ""}`}
       data-status={status}
-      aria-label={COLUMN_LABEL[status]}
+      data-done={column.is_done || undefined}
+      aria-label={column.label}
+      style={{ "--todos-dot": dotColor(column, index) } as CSSProperties}
     >
       <header className="todos-colhead">
         <span className="todos-colname">
           <i className="todos-coldot" aria-hidden="true" />
-          {COLUMN_LABEL[status]}
+          {column.label}
         </span>
-        <span className="todos-colcount">{others.length + (shown ? 1 : 0)}</span>
+        <span className="todos-colcount">
+          {page?.total ?? others.length + (shown ? 1 : 0)}
+        </span>
+        <button
+          type="button"
+          className="todos-colmenu"
+          aria-label={`Edit ${column.label} column`}
+          title="Edit column"
+          onClick={() => onEditColumn(column)}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+          </svg>
+        </button>
       </header>
 
-      <ul className="todos-cards">
+      <ul className="todos-cards" ref={listRef}>
         {entries.map((entry) => {
           if ("gap" in entry) {
             return (
@@ -241,73 +305,29 @@ function Column({
             </li>
           );
         })}
-        {others.length === 0 && !shown && (
+        {(page?.total ?? others.length) === 0 && !shown && (
           <li className="todos-empty">
-            {status === "todo" && boardEmpty
+            {isFirst && !column.is_done && boardEmpty
               ? "Nothing yet. Add a card below, or ask your companion."
               : "Drop cards here"}
+          </li>
+        )}
+        {hasMore && (
+          <li ref={sentinelRef} className="todos-loading">
+            {loading ? "Loading…" : ""}
           </li>
         )}
       </ul>
 
       <div className="todos-colfoot">
-        {status === "done" ? (
-          others.length > 0 && (
+        {column.is_done ? (
+          (page?.total ?? others.length) > 0 && (
             <button type="button" className="todos-add danger" onClick={onClearDone}>
               Clear done
             </button>
           )
-        ) : composing ? (
-          <form
-            className="todos-composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (draft.trim()) add(draft);
-            }}
-          >
-            <input
-              className="todos-composer-input"
-              type="text"
-              autoFocus
-              value={draft}
-              placeholder="Enter a title…"
-              aria-label={`New card in ${COLUMN_LABEL[status]}`}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  setComposing(false);
-                }
-              }}
-              onBlur={() => {
-                // An empty composer closes when it loses focus; one with
-                // text stays put rather than vanishing with its text.
-                if (!draft.trim()) setComposing(false);
-              }}
-            />
-            <div className="todos-composer-row">
-              <button
-                type="submit"
-                className="todos-btn primary"
-                disabled={!draft.trim()}
-                onMouseDown={keepFocus}
-              >
-                Add
-              </button>
-              <button
-                type="button"
-                className="todos-btn ghost todos-btn-icon"
-                aria-label="Close"
-                title="Close"
-                onMouseDown={keepFocus}
-                onClick={() => setComposing(false)}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
-              </button>
-            </div>
-          </form>
         ) : (
-          <button type="button" className="todos-add" onClick={() => setComposing(true)}>
+          <button type="button" className="todos-add" onClick={onCompose}>
             + Add a card
           </button>
         )}
@@ -318,7 +338,7 @@ function Column({
 
 /** A card's due date as shown on it: finished cards never read "overdue". */
 function dueOf(todo: Todo) {
-  return todo.due ? dueBadge(todo.due, undefined, todo.status === "done") : null;
+  return todo.due ? dueBadge(todo.due, undefined, todo.done) : null;
 }
 
 /** Everything a card says about itself, for tooltips and assistive tech. */
@@ -381,13 +401,41 @@ function useBoardHeight(ref: RefObject<HTMLDivElement | null>) {
 
 export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const { ConfirmModal } = ctx.ui as Record<string, any>;
-  const { todos, error, create, update, move, remove, clearDone } = useTodos(ctx);
-  const columns = useMemo(() => byColumn(todos), [todos]);
+  const {
+    todos,
+    columns,
+    pages,
+    total,
+    error,
+    create,
+    update,
+    move,
+    remove,
+    clearDone,
+    addColumn,
+    updateColumn,
+    moveColumn,
+    removeColumn,
+    loadMore,
+  } = useTodos(ctx);
+  // Cards per column, as far as each column has been scrolled.
+  const groups = useMemo(
+    () =>
+      Object.fromEntries(
+        columns.map((c) => [c.key, pages[c.key]?.cards ?? []]),
+      ),
+    [columns, pages],
+  );
   const boardRef = useRef<HTMLDivElement>(null);
   const focusNext = useRef<number | null>(null);
   const [editing, setEditing] = useState<Todo | null>(null);
   const [deleting, setDeleting] = useState<Todo | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  /** The column modal: a column being edited, "new", or null when closed. */
+  const [columnEditor, setColumnEditor] = useState<BoardColumn | "new" | null>(null);
+  const [deletingColumn, setDeletingColumn] = useState<BoardColumn | null>(null);
+  /** The column a new card is being composed in, or null when closed. */
+  const [composing, setComposing] = useState<BoardColumn | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [fresh, setFresh] = useState<number | null>(null);
 
@@ -429,24 +477,26 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       ?.focus();
   }, [todos]);
 
-  const toggle = (todo: Todo) =>
-    void update({
-      id: todo.id,
-      status: todo.status === "done" ? "todo" : "done",
-    });
+  const toggle = (todo: Todo) => {
+    // Finish into the first done column, reopen into the first open one.
+    const target = todo.done
+      ? columns.find((c) => !c.is_done) ?? columns[0]
+      : columns.find((c) => c.is_done) ?? columns[columns.length - 1];
+    if (target) void update({ id: todo.id, status: target.key });
+  };
 
   // Pointer drag, for keyboards: ←/→ walk the columns, Shift+↑/↓ the card's
   // own column, Enter opens, Delete removes.
   const cardKey = (e: KeyboardEvent<HTMLElement>, todo: Todo) => {
-    const side = STATUSES.indexOf(todo.status);
-    const siblings = columns[todo.status];
+    const side = columns.findIndex((c) => c.key === todo.status);
+    const siblings = groups[todo.status] ?? [];
     const at = siblings.findIndex((t) => t.id === todo.id);
     const relocate = (status: TodoStatus, index: number) => {
       e.preventDefault();
       focusNext.current = todo.id;
       setFresh(todo.id);
       setAnnouncement(
-        `"${todo.text}" moved to ${COLUMN_LABEL[status]}, slot ${index + 1}`,
+        `"${todo.text}" moved to ${columnLabel(columns, status)}, slot ${index + 1}`,
       );
       void move({ id: todo.id, status, index });
     };
@@ -457,11 +507,15 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
         setEditing(todo);
         break;
       case "ArrowLeft":
-        if (side > 0) relocate(STATUSES[side - 1], columns[STATUSES[side - 1]].length);
+        if (side > 0) {
+          const prev = columns[side - 1].key;
+          relocate(prev, (groups[prev] ?? []).length);
+        }
         break;
       case "ArrowRight":
-        if (side < STATUSES.length - 1) {
-          relocate(STATUSES[side + 1], columns[STATUSES[side + 1]].length);
+        if (side >= 0 && side < columns.length - 1) {
+          const next = columns[side + 1].key;
+          relocate(next, (groups[next] ?? []).length);
         }
         break;
       case "ArrowUp":
@@ -491,7 +545,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
     const here = drag.preview?.status === status;
     return {
       todo: hand.todo,
-      owns: columns[status].some((t) => t.id === hand.todo.id),
+      owns: (groups[status] ?? []).some((t) => t.id === hand.todo.id),
       here,
       index: here ? (drag.preview as DragPreview).index : -1,
       height: hand.height,
@@ -508,22 +562,34 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
 
       <div className="todos-board" ref={boardRef}>
         <div className="todos-board-grid">
-          {STATUSES.map((status) => (
+          {columns.map((column, index) => (
             <Column
-              key={status}
-              status={status}
-              cards={columns[status]}
-              lift={liftFor(status)}
+              key={column.key}
+              column={column}
+              index={index}
+              isFirst={index === 0}
+              cards={groups[column.key] ?? []}
+              lift={liftFor(column.key)}
               drag={drag}
-              boardEmpty={todos.length === 0}
+              boardEmpty={total === 0}
               fresh={fresh}
-              onAdd={(text) => void create({ text, status })}
+              onCompose={() => setComposing(column)}
               onToggle={toggle}
               onClearDone={() => setConfirmClear(true)}
               onCardKey={cardKey}
               onOpen={setEditing}
+              onEditColumn={setColumnEditor}
+              page={pages[column.key]}
+              onLoadMore={() => void loadMore(column.key)}
             />
           ))}
+          <button
+            type="button"
+            className="todos-addcol"
+            onClick={() => setColumnEditor("new")}
+          >
+            + Add column
+          </button>
         </div>
       </div>
 
@@ -554,6 +620,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
         <CardEditor
           ui={ctx.ui}
           todo={live}
+          columns={columns}
           blocked={deleting !== null}
           onChange={(patch) => void update(patch)}
           onDelete={setDeleting}
@@ -581,13 +648,73 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       {confirmClear && (
         <ConfirmModal
           title="Clear done?"
-          message={`Delete all ${columns.done.length} completed card(s)? This can't be undone.`}
+          message={`Delete all ${columns
+            .filter((c) => c.is_done)
+            .reduce((n, c) => n + (pages[c.key]?.total ?? 0), 0)} completed card(s)? This can't be undone.`}
           confirmLabel="Clear done"
           onConfirm={() => {
             void clearDone();
             setConfirmClear(false);
           }}
           onClose={() => setConfirmClear(false)}
+        />
+      )}
+
+      {composing && (
+        <CardComposer
+          key={composing.key}
+          ui={ctx.ui}
+          columns={columns}
+          initialStatus={composing.key}
+          onCreate={(card) => void create(card)}
+          onClose={() => setComposing(null)}
+        />
+      )}
+
+      {columnEditor && (
+        <ColumnEditor
+          key={columnEditor === "new" ? "new" : columnEditor.key}
+          ui={ctx.ui}
+          column={columnEditor === "new" ? null : columnEditor}
+          columns={columns}
+          blocked={deletingColumn !== null}
+          onSave={({ label, isDone }) => {
+            if (columnEditor === "new") void addColumn(label);
+            else {
+              void updateColumn({
+                key: columnEditor.key,
+                label,
+                is_done: isDone,
+              });
+            }
+          }}
+          onMove={(delta) => {
+            if (columnEditor === "new") return;
+            const at = columns.findIndex((c) => c.key === columnEditor.key);
+            void moveColumn(columnEditor.key, at + delta);
+          }}
+          onDelete={() => {
+            if (columnEditor !== "new") setDeletingColumn(columnEditor);
+          }}
+          onClose={() => setColumnEditor(null)}
+        />
+      )}
+
+      {deletingColumn && (
+        <ConfirmModal
+          title="Delete column?"
+          message={`Delete "${deletingColumn.label}"? Its ${
+            (groups[deletingColumn.key] ?? []).length
+          } card(s) move to "${
+            columns.find((c) => c.key !== deletingColumn.key)?.label ?? "the first column"
+          }".`}
+          confirmLabel="Delete"
+          onConfirm={() => {
+            void removeColumn(deletingColumn.key);
+            setColumnEditor(null);
+            setDeletingColumn(null);
+          }}
+          onClose={() => setDeletingColumn(null)}
         />
       )}
     </div>
