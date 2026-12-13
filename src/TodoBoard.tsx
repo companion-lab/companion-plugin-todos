@@ -25,6 +25,7 @@ import {
 import { columnLabel, dueBadge } from "./board";
 import { CardComposer } from "./CardComposer";
 import { CardEditor } from "./CardEditor";
+import { columnDot } from "./colors";
 import { ColumnEditor } from "./ColumnEditor";
 import { createPortal } from "./portal";
 import { injectStyles } from "./styles";
@@ -34,19 +35,6 @@ injectStyles();
 
 /** Smallest board worth scrolling on its own; below it the page scrolls. */
 const MIN_BOARD_HEIGHT = 240;
-
-/** Dot colours for user-defined columns, cycled by position. */
-const DOT_COLORS = ["#fbbf24", "#f472b6", "#22d3ee", "#a3e635", "#fb923c", "#c084fc"];
-/** The classic columns keep the colours they always had. */
-const KNOWN_DOTS: Record<string, string> = {
-  todo: "var(--accent)",
-  in_progress: "#60a5fa",
-  done: "#34d399",
-};
-
-function dotColor(column: BoardColumn, index: number): string {
-  return KNOWN_DOTS[column.key] ?? DOT_COLORS[index % DOT_COLORS.length];
-}
 
 function CheckIcon() {
   return (
@@ -240,7 +228,7 @@ function Column({
       data-status={status}
       data-done={column.is_done || undefined}
       aria-label={column.label}
-      style={{ "--todos-dot": dotColor(column, index) } as CSSProperties}
+      style={{ "--todos-dot": columnDot(column, index) } as CSSProperties}
     >
       <header className="todos-colhead">
         <span className="todos-colname">
