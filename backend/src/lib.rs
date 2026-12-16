@@ -6,8 +6,8 @@
 
 mod store;
 
-use companion_plugin_sdk::{export_plugin, Plugin, PluginCtx, ToolDef};
 use chrono::Datelike;
+use companion_plugin_sdk::{export_plugin, Plugin, PluginCtx, ToolDef};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use store::{Column, Status, Store, Todo, TodoPatch};
@@ -53,7 +53,7 @@ fn tool_defs(columns: &[Column]) -> Vec<ToolDef> {
                 r#"- Add an item to the user's todo list.
 - Use for requests like "add buy milk to my list" or "I need to call the dentist".
 - `text` is REQUIRED and is the item itself.
-- `description` optionally holds longer notes (details, links, context) — only when the user gives them.
+- `description` optionally holds longer notes (details, links, context).
 - `due` optionally accepts YYYY-MM-DD, "today", "tomorrow", or a weekday name (next occurrence).
 - `priority` optionally accepts "low", "normal" (default), or "high".
 - `status` optionally picks the board column (default: the first open column). Available columns: {column_list}."#
@@ -126,8 +126,7 @@ fn arg_str(args: &Value, key: &str) -> String {
 /// ("3"); accept both instead of failing the call.
 fn arg_id(args: &Value) -> Option<i64> {
     let v = args.get("id")?;
-    v.as_i64()
-        .or_else(|| v.as_str()?.trim().parse().ok())
+    v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())
 }
 
 fn normalize_priority(raw: &str) -> Result<Option<String>, String> {
@@ -207,10 +206,9 @@ fn weekday_date(s: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> 
     };
     // Signed arithmetic: u32 subtraction would underflow when the target
     // weekday is earlier in the week than today (e.g. "friday" on a Sunday).
-    let days_ahead = (target.num_days_from_monday() as i64
-        - today.weekday().num_days_from_monday() as i64
-        + 7)
-        % 7;
+    let days_ahead =
+        (target.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 7)
+            % 7;
     Some(today + chrono::Duration::days(days_ahead))
 }
 
@@ -232,7 +230,11 @@ fn due_display(due: &str) -> String {
 }
 
 fn list_status(payload: &Value) -> Result<Status, String> {
-    match payload.get("status").and_then(Value::as_str).unwrap_or("open") {
+    match payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("open")
+    {
         "open" => Ok(Status::Open),
         "done" => Ok(Status::Done),
         "all" => Ok(Status::All),
@@ -271,7 +273,12 @@ fn todo_line(t: &Todo, columns: &[Column]) -> String {
         }
     }
     line.push_str(&format!(" [id_for_tool_use_only: {}]", t.id));
-    if let Some(d) = t.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    if let Some(d) = t
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         line.push_str(&format!("\n    {d}"));
     }
     line
@@ -342,11 +349,15 @@ impl Todos {
             "todo.board" => self.board_reply(page_limit(&payload)),
             "todo.page" => {
                 let status = normalize_status(
-                    payload.get("status").and_then(Value::as_str).unwrap_or_default(),
+                    payload
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     &self.store.columns()?,
                 )?;
                 let (todos, has_more, total) =
-                    self.store.page(&status, page_offset(&payload), page_limit(&payload))?;
+                    self.store
+                        .page(&status, page_offset(&payload), page_limit(&payload))?;
                 Ok(json!({
                     "columns": self.store.columns()?,
                     "status": status,
@@ -368,7 +379,10 @@ impl Todos {
             "todo.move" => {
                 let id = arg_id(&payload).ok_or("id is required")?;
                 let status = normalize_status(
-                    payload.get("status").and_then(Value::as_str).unwrap_or_default(),
+                    payload
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     &self.store.columns()?,
                 )?;
                 // Without an index the item goes to the bottom of the column.
@@ -470,7 +484,8 @@ impl Todos {
                 .map(|c| c.key.clone())
                 .ok_or("the board has no columns")?,
         };
-        self.store.insert(&text, description, due, priority, &status)
+        self.store
+            .insert(&text, description, due, priority, &status)
     }
 
     fn op_update(&self, payload: &Value) -> Result<Todo, String> {
@@ -504,7 +519,9 @@ impl Todos {
             )?);
         }
         if patch.is_empty() {
-            return Err("nothing to update — pass text, description, due, priority, done, or status".into());
+            return Err(
+                "nothing to update — pass text, description, due, priority, done, or status".into(),
+            );
         }
         self.store.update(id, &patch)
     }
@@ -698,7 +715,10 @@ mod tests {
 
     #[test]
     fn normalize_due_accepts_iso_and_relative_forms() {
-        assert_eq!(normalize_due("2026-12-25").unwrap(), Some("2026-12-25".into()));
+        assert_eq!(
+            normalize_due("2026-12-25").unwrap(),
+            Some("2026-12-25".into())
+        );
         assert_eq!(normalize_due("").unwrap(), None);
         assert_eq!(normalize_due("none").unwrap(), None);
         let today = chrono::Local::now().date_naive();
@@ -762,7 +782,10 @@ mod tests {
     #[test]
     fn list_status_defaults_to_open_and_validates() {
         assert_eq!(list_status(&json!({})).unwrap(), Status::Open);
-        assert_eq!(list_status(&json!({ "status": "all" })).unwrap(), Status::All);
+        assert_eq!(
+            list_status(&json!({ "status": "all" })).unwrap(),
+            Status::All
+        );
         assert!(list_status(&json!({ "status": "recent" })).is_err());
     }
 
@@ -776,9 +799,13 @@ mod tests {
 
         // Omitting the field leaves it alone; empty string (or JSON null)
         // clears it without touching anything else.
-        let kept = todos.op_update(&json!({ "id": todo.id, "text": "renew passport soon" })).unwrap();
+        let kept = todos
+            .op_update(&json!({ "id": todo.id, "text": "renew passport soon" }))
+            .unwrap();
         assert_eq!(kept.description.as_deref(), Some("bring two photos"));
-        let cleared = todos.op_update(&json!({ "id": todo.id, "description": "" })).unwrap();
+        let cleared = todos
+            .op_update(&json!({ "id": todo.id, "description": "" }))
+            .unwrap();
         assert_eq!(cleared.description, None);
         assert_eq!(cleared.text, "renew passport soon");
         let cleared = todos
@@ -810,7 +837,9 @@ mod tests {
         assert_eq!(todo.status, "in_progress");
         assert!(!todo.done);
         assert_eq!(
-            todos.tool_create(&json!({ "text": "x", "status": "in_progress" })).unwrap(),
+            todos
+                .tool_create(&json!({ "text": "x", "status": "in_progress" }))
+                .unwrap(),
             "Added todo \"x\" — in progress."
         );
 
@@ -849,9 +878,15 @@ mod tests {
         let lines: Vec<&str> = listed.lines().collect();
         assert_eq!(lines[0], "3 todo(s), 2 open:");
         assert!(lines[1].starts_with("- buy milk"), "{listed}");
-        assert!(lines[2].starts_with("- [in progress] write the report"), "{listed}");
         assert!(
-            lines[3].starts_with(&format!("- [done] call dentist [id_for_tool_use_only: {}]", done.id)),
+            lines[2].starts_with("- [in progress] write the report"),
+            "{listed}"
+        );
+        assert!(
+            lines[3].starts_with(&format!(
+                "- [done] call dentist [id_for_tool_use_only: {}]",
+                done.id
+            )),
             "{listed}"
         );
     }
